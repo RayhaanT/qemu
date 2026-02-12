@@ -21,6 +21,7 @@
 #define GIC400_TIMER_S_EL1_IRQ      13
 #define GIC400_TIMER_NS_EL1_IRQ     14
 #define GIC400_LEGACY_IRQ           15
+#define GIC400_TIMER_INT           (96 - 32)
 
 /* Number of external interrupt lines to configure the GIC with */
 #define GIC_NUM_IRQS                192
@@ -175,6 +176,15 @@ static void bcm2838_realize(DeviceState *dev, Error **errp)
         qdev_connect_gpio_out_named(cpudev, "pmu-interrupt", 0,
                     qdev_get_gpio_in(gicdev, PPI(n, VIRTUAL_PMU_IRQ)));
     }
+
+    sysbus_connect_irq(SYS_BUS_DEVICE(&ps_base->systmr), 0,
+            qdev_get_gpio_in(gicdev, GIC400_TIMER_INT + INTERRUPT_TIMER0));
+    sysbus_connect_irq(SYS_BUS_DEVICE(&ps_base->systmr), 1,
+            qdev_get_gpio_in(gicdev, GIC400_TIMER_INT + INTERRUPT_TIMER1));
+    sysbus_connect_irq(SYS_BUS_DEVICE(&ps_base->systmr), 2,
+            qdev_get_gpio_in(gicdev, GIC400_TIMER_INT + INTERRUPT_TIMER2));
+    sysbus_connect_irq(SYS_BUS_DEVICE(&ps_base->systmr), 3,
+            qdev_get_gpio_in(gicdev, GIC400_TIMER_INT + INTERRUPT_TIMER3));
 
     /* Connect UART0 to the interrupt controller */
     sysbus_connect_irq(SYS_BUS_DEVICE(&ps_base->uart0), 0,
