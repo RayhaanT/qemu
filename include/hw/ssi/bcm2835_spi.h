@@ -24,6 +24,7 @@
 
 #include "hw/sysbus.h"
 #include "hw/ssi/ssi.h"
+#include "chardev/char-fe.h"
 #include "qom/object.h"
 #include "qemu/fifo8.h"
 
@@ -78,4 +79,7 @@ struct BCM2835SPIState {
 
     Fifo8 tx_fifo;
     Fifo8 rx_fifo;
+
+    CharFrontend chr;
+    Fifo8 chr_rx_fifo;
 };

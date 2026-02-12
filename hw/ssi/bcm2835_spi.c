@@ -26,6 +26,8 @@
 #include "qemu/log.h"
 #include "qemu/fifo8.h"
 #include "hw/ssi/bcm2835_spi.h"
+#include "hw/qdev-properties.h"
+#include "hw/qdev-properties-system.h"
 #include "hw/irq.h"
 #include "migration/vmstate.h"
 
@@ -91,7 +93,18 @@ static void bcm2835_spi_flush_tx_fifo(BCM2835SPIState *s)
 
     while (!fifo8_is_empty(&s->tx_fifo) && !fifo8_is_full(&s->rx_fifo)) {
         tx_byte = fifo8_pop(&s->tx_fifo);
-        rx_byte = ssi_transfer(s->bus, tx_byte);
+
+        if (qemu_chr_fe_backend_connected(&s->chr)) {
+            qemu_chr_fe_write_all(&s->chr, &tx_byte, 1);
+            if (!fifo8_is_empty(&s->chr_rx_fifo)) {
+                rx_byte = fifo8_pop(&s->chr_rx_fifo);
+            } else {
+                rx_byte = 0;
+            }
+        } else {
+            rx_byte = ssi_transfer(s->bus, tx_byte);
+        }
+
         fifo8_push(&s->rx_fifo, rx_byte);
     }
 
@@ -220,6 +233,22 @@ static const MemoryRegionOps bcm2835_spi_ops = {
     .endianness = DEVICE_NATIVE_ENDIAN,
 };
 
+static int bcm2835_spi_can_receive(void *opaque)
+{
+    BCM2835SPIState *s = opaque;
+    return (int)fifo8_num_free(&s->chr_rx_fifo);
+}
+
+static void bcm2835_spi_receive(void *opaque, const uint8_t *buf, int size)
+{
+    BCM2835SPIState *s = opaque;
+    for (int i = 0; i < size; i++) {
+        if (!fifo8_is_full(&s->chr_rx_fifo)) {
+            fifo8_push(&s->chr_rx_fifo, buf[i]);
+        }
+    }
+}
+
 static void bcm2835_spi_realize(DeviceState *dev, Error **errp)
 {
     BCM2835SPIState *s = BCM2835_SPI(dev);
@@ -232,6 +261,10 @@ static void bcm2835_spi_realize(DeviceState *dev, Error **errp)
 
     fifo8_create(&s->tx_fifo, FIFO_SIZE);
     fifo8_create(&s->rx_fifo, FIFO_SIZE);
+    fifo8_create(&s->chr_rx_fifo, FIFO_SIZE);
+
+    qemu_chr_fe_set_handlers(&s->chr, bcm2835_spi_can_receive,
+                             bcm2835_spi_receive, NULL, NULL, s, NULL, true);
 }
 static void bcm2835_spi_reset(DeviceState *dev)
 {
@@ -239,6 +272,7 @@ static void bcm2835_spi_reset(DeviceState *dev)
 
     fifo8_reset(&s->tx_fifo);
     fifo8_reset(&s->rx_fifo);
+    fifo8_reset(&s->chr_rx_fifo);
 
     /* Reset values according to BCM2835 Peripheral Documentation */
     s->cs = BCM2835_SPI_CS_TXD | BCM2835_SPI_CS_REN;
@@ -264,6 +298,10 @@ static const VMStateDescription vmstate_bcm2835_spi = {
     }
 };
 
+static const Property bcm2835_spi_props[] = {
+    DEFINE_PROP_CHR("chardev", BCM2835SPIState, chr),
+};
+
 static void bcm2835_spi_class_init(ObjectClass *klass, const void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(klass);
@@ -271,6 +309,7 @@ static void bcm2835_spi_class_init(ObjectClass *klass, const void *data)
     device_class_set_legacy_reset(dc, bcm2835_spi_reset);
     dc->realize = bcm2835_spi_realize;
     dc->vmsd = &vmstate_bcm2835_spi;
+    device_class_set_props(dc, bcm2835_spi_props);
 }
 
 static const TypeInfo bcm2835_spi_info = {

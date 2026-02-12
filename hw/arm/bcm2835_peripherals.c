@@ -472,6 +472,7 @@ void bcm_soc_peripherals_common_realize(DeviceState *dev, Error **errp)
                 sysbus_mmio_get_region(SYS_BUS_DEVICE(&s->powermgt), 0));
 
     /* SPI */
+    qdev_prop_set_chr(DEVICE(&s->spi[0]), "chardev", serial_hd(2));
     if (!sysbus_realize(SYS_BUS_DEVICE(&s->spi[0]), errp)) {
         return;
     }
