@@ -45,6 +45,8 @@ struct BCM2838GpioState {
     /* Edge detection and interrupt support */
     uint32_t gpren0, gpren1;    /* Rising edge detect enable */
     uint32_t gpfen0, gpfen1;    /* Falling edge detect enable */
+    uint32_t gphen0, gphen1;    /* High level detect enable */
+    uint32_t gplen0, gplen1;    /* Low level detect enable */
     uint32_t gpeds0, gpeds1;    /* Event detect status */
     qemu_irq irq;               /* GPIO bank 0 interrupt (pins 0-31) */
 

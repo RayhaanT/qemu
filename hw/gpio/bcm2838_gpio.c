@@ -180,7 +180,7 @@ static void bcm2838_gpio_update_irq(BCM2838GpioState *s)
 static void bcm2838_gpio_set_pin(BCM2838GpioState *s, int pin, int level)
 {
     uint32_t mask;
-    uint32_t *lev, *gpeds, *gpren, *gpfen;
+    uint32_t *lev, *gpeds, *gpren, *gpfen, *gphen, *gplen;
 
     if (pin < 0 || pin >= BCM2838_GPIO_NUM) {
         return;
@@ -192,12 +192,16 @@ static void bcm2838_gpio_set_pin(BCM2838GpioState *s, int pin, int level)
         gpeds = &s->gpeds0;
         gpren = &s->gpren0;
         gpfen = &s->gpfen0;
+        gphen = &s->gphen0;
+        gplen = &s->gplen0;
     } else {
         mask = 1u << (pin - 32);
         lev = &s->lev1;
         gpeds = &s->gpeds1;
         gpren = &s->gpren1;
         gpfen = &s->gpfen1;
+        gphen = &s->gphen1;
+        gplen = &s->gplen1;
     }
 
     int old_level = !!(*lev & mask);
@@ -211,10 +215,18 @@ static void bcm2838_gpio_set_pin(BCM2838GpioState *s, int pin, int level)
         if (*gpren & mask) {
             *gpeds |= mask;
         }
+        /* High level */
+        if (*gphen & mask) {
+            *gpeds |= mask;
+        }
     } else {
         *lev &= ~mask;
         /* Falling edge */
         if (*gpfen & mask) {
+            *gpeds |= mask;
+        }
+        /* Low level */
+        if (*gplen & mask) {
             *gpeds |= mask;
         }
     }
@@ -292,9 +304,17 @@ static uint64_t bcm2838_gpio_read(void *opaque, hwaddr offset, unsigned size)
         value = s->gpfen1;
         break;
     case GPHEN0:
+        value = s->gphen0;
+        break;
     case GPHEN1:
+        value = s->gphen1;
+        break;
     case GPLEN0:
+        value = s->gplen0;
+        break;
     case GPLEN1:
+        value = s->gplen1;
+        break;
     case GPAREN0:
     case GPAREN1:
     case GPAFEN0:
@@ -375,9 +395,17 @@ static void bcm2838_gpio_write(void *opaque, hwaddr offset, uint64_t value,
         s->gpfen1 = value;
         break;
     case GPHEN0:
+        s->gphen0 = value;
+        break;
     case GPHEN1:
+        s->gphen1 = value;
+        break;
     case GPLEN0:
+        s->gplen0 = value;
+        break;
     case GPLEN1:
+        s->gplen1 = value;
+        break;
     case GPAREN0:
     case GPAREN1:
     case GPAFEN0:
@@ -417,6 +445,10 @@ static void bcm2838_gpio_reset(DeviceState *dev)
     s->gpren1 = 0;
     s->gpfen0 = 0;
     s->gpfen1 = 0;
+    s->gphen0 = 0;
+    s->gphen1 = 0;
+    s->gplen0 = 0;
+    s->gplen1 = 0;
     s->gpeds0 = 0;
     s->gpeds1 = 0;
 
