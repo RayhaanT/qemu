@@ -96,11 +96,8 @@ static void bcm2835_spi_flush_tx_fifo(BCM2835SPIState *s)
 
         if (qemu_chr_fe_backend_connected(&s->chr)) {
             qemu_chr_fe_write_all(&s->chr, &tx_byte, 1);
-            if (!fifo8_is_empty(&s->chr_rx_fifo)) {
-                rx_byte = fifo8_pop(&s->chr_rx_fifo);
-            } else {
-                rx_byte = 0;
-            }
+            /* Synchronous read: block until the client sends back 1 RX byte */
+            qemu_chr_fe_read_all(&s->chr, &rx_byte, 1);
         } else {
             rx_byte = ssi_transfer(s->bus, tx_byte);
         }
@@ -233,21 +230,6 @@ static const MemoryRegionOps bcm2835_spi_ops = {
     .endianness = DEVICE_NATIVE_ENDIAN,
 };
 
-static int bcm2835_spi_can_receive(void *opaque)
-{
-    BCM2835SPIState *s = opaque;
-    return (int)fifo8_num_free(&s->chr_rx_fifo);
-}
-
-static void bcm2835_spi_receive(void *opaque, const uint8_t *buf, int size)
-{
-    BCM2835SPIState *s = opaque;
-    for (int i = 0; i < size; i++) {
-        if (!fifo8_is_full(&s->chr_rx_fifo)) {
-            fifo8_push(&s->chr_rx_fifo, buf[i]);
-        }
-    }
-}
 
 static void bcm2835_spi_realize(DeviceState *dev, Error **errp)
 {
@@ -261,10 +243,8 @@ static void bcm2835_spi_realize(DeviceState *dev, Error **errp)
 
     fifo8_create(&s->tx_fifo, FIFO_SIZE);
     fifo8_create(&s->rx_fifo, FIFO_SIZE);
-    fifo8_create(&s->chr_rx_fifo, FIFO_SIZE);
-
-    qemu_chr_fe_set_handlers(&s->chr, bcm2835_spi_can_receive,
-                             bcm2835_spi_receive, NULL, NULL, s, NULL, true);
+    /* No async handlers — we use synchronous qemu_chr_fe_read_all
+     * in flush_tx_fifo for each SPI byte exchange. */
 }
 static void bcm2835_spi_reset(DeviceState *dev)
 {
@@ -272,7 +252,6 @@ static void bcm2835_spi_reset(DeviceState *dev)
 
     fifo8_reset(&s->tx_fifo);
     fifo8_reset(&s->rx_fifo);
-    fifo8_reset(&s->chr_rx_fifo);
 
     /* Reset values according to BCM2835 Peripheral Documentation */
     s->cs = BCM2835_SPI_CS_TXD | BCM2835_SPI_CS_REN;
