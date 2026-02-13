@@ -11,6 +11,7 @@
 #include "qemu/module.h"
 #include "hw/arm/raspi_platform.h"
 #include "hw/arm/bcm2838_peripherals.h"
+#include "system/system.h"
 
 #define CLOCK_ISP_OFFSET        0xc11000
 #define CLOCK_ISP_SIZE          0x100
@@ -183,12 +184,15 @@ static void bcm2838_peripherals_realize(DeviceState *dev, Error **errp)
                  CLOCK_ISP_SIZE);
 
     /* GPIO */
+    qdev_prop_set_chr(DEVICE(&s->gpio), "chardev", serial_hd(3));
     if (!sysbus_realize(SYS_BUS_DEVICE(&s->gpio), errp)) {
         return;
     }
     memory_region_add_subregion(
         &s_base->peri_mr, GPIO_OFFSET,
         sysbus_mmio_get_region(SYS_BUS_DEVICE(&s->gpio), 0));
+
+    /* GPIO IRQ is wired directly to GIC in bcm2838_realize, not to legacy IC */
 
     object_property_add_alias(OBJECT(s), "sd-bus", OBJECT(&s->gpio), "sd-bus");
 

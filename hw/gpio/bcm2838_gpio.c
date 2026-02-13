@@ -16,6 +16,8 @@
 #include "qemu/timer.h"
 #include "qapi/error.h"
 #include "hw/sysbus.h"
+#include "hw/qdev-properties.h"
+#include "hw/qdev-properties-system.h"
 #include "migration/vmstate.h"
 #include "hw/sd/sd.h"
 #include "hw/gpio/bcm2838_gpio.h"
@@ -166,6 +168,81 @@ static void gpclr(BCM2838GpioState *s, uint32_t val, uint8_t start,
     *lev &= ~val;
 }
 
+static void bcm2838_gpio_update_irq(BCM2838GpioState *s)
+{
+    qemu_set_irq(s->irq, !!(s->gpeds0 | s->gpeds1));
+}
+
+/*
+ * Set a GPIO pin level from an external source (chardev).
+ * Detects edges and sets GPEDS bits accordingly.
+ */
+static void bcm2838_gpio_set_pin(BCM2838GpioState *s, int pin, int level)
+{
+    uint32_t mask;
+    uint32_t *lev, *gpeds, *gpren, *gpfen;
+
+    if (pin < 0 || pin >= BCM2838_GPIO_NUM) {
+        return;
+    }
+
+    if (pin < 32) {
+        mask = 1u << pin;
+        lev = &s->lev0;
+        gpeds = &s->gpeds0;
+        gpren = &s->gpren0;
+        gpfen = &s->gpfen0;
+    } else {
+        mask = 1u << (pin - 32);
+        lev = &s->lev1;
+        gpeds = &s->gpeds1;
+        gpren = &s->gpren1;
+        gpfen = &s->gpfen1;
+    }
+
+    int old_level = !!(*lev & mask);
+    if (level == old_level) {
+        return;
+    }
+
+    if (level) {
+        *lev |= mask;
+        /* Rising edge */
+        if (*gpren & mask) {
+            *gpeds |= mask;
+        }
+    } else {
+        *lev &= ~mask;
+        /* Falling edge */
+        if (*gpfen & mask) {
+            *gpeds |= mask;
+        }
+    }
+
+    bcm2838_gpio_update_irq(s);
+}
+
+/*
+ * Chardev receive handler.
+ * Protocol: each 2-byte message is [pin_number, level].
+ * pin_number: 0-57, level: 0 or 1.
+ */
+static int bcm2838_gpio_chr_can_receive(void *opaque)
+{
+    return 2;
+}
+
+static void bcm2838_gpio_chr_receive(void *opaque, const uint8_t *buf, int size)
+{
+    BCM2838GpioState *s = opaque;
+    int i;
+    for (i = 0; i + 1 < size; i += 2) {
+        uint8_t pin = buf[i];
+        uint8_t level = buf[i + 1];
+        bcm2838_gpio_set_pin(s, pin, level);
+    }
+}
+
 static uint64_t bcm2838_gpio_read(void *opaque, hwaddr offset, unsigned size)
 {
     BCM2838GpioState *s = (BCM2838GpioState *)opaque;
@@ -197,11 +274,23 @@ static uint64_t bcm2838_gpio_read(void *opaque, hwaddr offset, unsigned size)
         value = s->lev1;
         break;
     case GPEDS0:
+        value = s->gpeds0;
+        break;
     case GPEDS1:
+        value = s->gpeds1;
+        break;
     case GPREN0:
+        value = s->gpren0;
+        break;
     case GPREN1:
+        value = s->gpren1;
+        break;
     case GPFEN0:
+        value = s->gpfen0;
+        break;
     case GPFEN1:
+        value = s->gpfen1;
+        break;
     case GPHEN0:
     case GPHEN1:
     case GPLEN0:
@@ -265,11 +354,26 @@ static void bcm2838_gpio_write(void *opaque, hwaddr offset, uint64_t value,
                       TYPE_BCM2838_GPIO, __func__, value, offset, size);
         break;
     case GPEDS0:
+        /* Write-1-to-clear */
+        s->gpeds0 &= ~value;
+        bcm2838_gpio_update_irq(s);
+        break;
     case GPEDS1:
+        s->gpeds1 &= ~value;
+        bcm2838_gpio_update_irq(s);
+        break;
     case GPREN0:
+        s->gpren0 = value;
+        break;
     case GPREN1:
+        s->gpren1 = value;
+        break;
     case GPFEN0:
+        s->gpfen0 = value;
+        break;
     case GPFEN1:
+        s->gpfen1 = value;
+        break;
     case GPHEN0:
     case GPHEN1:
     case GPLEN0:
@@ -309,6 +413,13 @@ static void bcm2838_gpio_reset(DeviceState *dev)
     s->lev0 = 0;
     s->lev1 = 0;
 
+    s->gpren0 = 0;
+    s->gpren1 = 0;
+    s->gpfen0 = 0;
+    s->gpfen1 = 0;
+    s->gpeds0 = 0;
+    s->gpeds1 = 0;
+
     memset(s->fsel, 0, sizeof(s->fsel));
 
     s->pup_cntrl_reg[0] = RESET_VAL_CNTRL_REG0;
@@ -334,6 +445,12 @@ static const VMStateDescription vmstate_bcm2838_gpio = {
         VMSTATE_UINT8(sd_fsel, BCM2838GpioState),
         VMSTATE_UINT32_ARRAY(pup_cntrl_reg, BCM2838GpioState,
                              GPIO_PUP_PDN_CNTRL_NUM),
+        VMSTATE_UINT32(gpren0, BCM2838GpioState),
+        VMSTATE_UINT32(gpren1, BCM2838GpioState),
+        VMSTATE_UINT32(gpfen0, BCM2838GpioState),
+        VMSTATE_UINT32(gpfen1, BCM2838GpioState),
+        VMSTATE_UINT32(gpeds0, BCM2838GpioState),
+        VMSTATE_UINT32(gpeds1, BCM2838GpioState),
         VMSTATE_END_OF_LIST()
     }
 };
@@ -349,6 +466,7 @@ static void bcm2838_gpio_init(Object *obj)
     memory_region_init_io(&s->iomem, obj, &bcm2838_gpio_ops, s,
                           "bcm2838_gpio", BCM2838_GPIO_REGS_SIZE);
     sysbus_init_mmio(sbd, &s->iomem);
+    sysbus_init_irq(sbd, &s->irq);
     qdev_init_gpio_out(dev, s->out, BCM2838_GPIO_NUM);
 }
 
@@ -362,7 +480,19 @@ static void bcm2838_gpio_realize(DeviceState *dev, Error **errp)
 
     obj = object_property_get_link(OBJECT(dev), "sdbus-sdhost", &error_abort);
     s->sdbus_sdhost = SD_BUS(obj);
+
+    /* Set up chardev for external pin injection */
+    if (qemu_chr_fe_backend_connected(&s->chr)) {
+        qemu_chr_fe_set_handlers(&s->chr,
+                                 bcm2838_gpio_chr_can_receive,
+                                 bcm2838_gpio_chr_receive,
+                                 NULL, NULL, s, NULL, true);
+    }
 }
+
+static const Property bcm2838_gpio_props[] = {
+    DEFINE_PROP_CHR("chardev", BCM2838GpioState, chr),
+};
 
 static void bcm2838_gpio_class_init(ObjectClass *klass, const void *data)
 {
@@ -371,6 +501,7 @@ static void bcm2838_gpio_class_init(ObjectClass *klass, const void *data)
     dc->vmsd = &vmstate_bcm2838_gpio;
     dc->realize = &bcm2838_gpio_realize;
     device_class_set_legacy_reset(dc, bcm2838_gpio_reset);
+    device_class_set_props(dc, bcm2838_gpio_props);
 }
 
 static const TypeInfo bcm2838_gpio_info = {

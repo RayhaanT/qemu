@@ -16,6 +16,7 @@
 
 #include "hw/sd/sd.h"
 #include "hw/sysbus.h"
+#include "chardev/char-fe.h"
 #include "qom/object.h"
 
 #define TYPE_BCM2838_GPIO "bcm2838-gpio"
@@ -40,6 +41,15 @@ struct BCM2838GpioState {
     uint8_t sd_fsel;
     qemu_irq out[BCM2838_GPIO_NUM];
     uint32_t pup_cntrl_reg[GPIO_PUP_PDN_CNTRL_NUM];
+
+    /* Edge detection and interrupt support */
+    uint32_t gpren0, gpren1;    /* Rising edge detect enable */
+    uint32_t gpfen0, gpfen1;    /* Falling edge detect enable */
+    uint32_t gpeds0, gpeds1;    /* Event detect status */
+    qemu_irq irq;               /* GPIO bank 0 interrupt (pins 0-31) */
+
+    /* External pin injection via chardev */
+    CharFrontend chr;
 };
 
 #endif
