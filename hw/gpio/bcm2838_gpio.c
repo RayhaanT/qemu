@@ -170,6 +170,12 @@ static void gpclr(BCM2838GpioState *s, uint32_t val, uint8_t start,
 
 static void bcm2838_gpio_update_irq(BCM2838GpioState *s)
 {
+    /* Re-assert GPEDS for level-triggered pins that are still active */
+    s->gpeds0 |= (s->gplen0 & ~s->lev0);  /* low-level detect */
+    s->gpeds0 |= (s->gphen0 & s->lev0);   /* high-level detect */
+    s->gpeds1 |= (s->gplen1 & ~s->lev1);
+    s->gpeds1 |= (s->gphen1 & s->lev1);
+
     qemu_set_irq(s->irq, !!(s->gpeds0 | s->gpeds1));
 }
 
